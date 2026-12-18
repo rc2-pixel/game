@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STAR BLASTER | シューティングゲーム</title>
+<style>
+:root{color-scheme:dark;--ink:#e9f4ff;--muted:#9bb3d4;--cyan:#70efff;--violet:#a98bff}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 0%,#1d2a60 0,#0b1026 48%,#050812 100%);color:var(--ink);font-family:system-ui,"Yu Gothic UI",Meiryo,sans-serif}
+.shell{width:min(900px,100%);padding:22px;border:1px solid #6176a455;border-radius:24px;background:#0c1426df;box-shadow:0 24px 90px #0009,0 0 50px #4d6dff18}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:0 2px 16px}
+.brand{display:flex;align-items:center;gap:12px}
+.logo{width:42px;height:42px;display:grid;place-items:center;border-radius:14px;background:linear-gradient(135deg,#7cefff,#9d81ff);color:#071326;font-size:23px;font-weight:900;box-shadow:0 0 25px #70efff55}
+h1{margin:0;font-size:clamp(20px,4vw,30px);letter-spacing:.08em}
+.subtitle{margin:3px 0 0;color:var(--muted);font-size:13px}
+.stats{display:flex;gap:10px}
+.stat{min-width:96px;padding:9px 13px;border:1px solid #7892ba3d;border-radius:13px;background:#101d34;text-align:center}
+.stat span{display:block;color:var(--muted);font-size:11px;letter-spacing:.1em}
+.stat b{font-size:20px;color:var(--cyan)}
+.board{position:relative;overflow:hidden;border:1px solid #7fa7df55;border-radius:17px;background:#050a19;box-shadow:inset 0 0 60px #1c3d7244}
+canvas{display:block;width:100%;height:auto;aspect-ratio:8/5}
+.overlay{position:absolute;inset:0;display:grid;place-items:center;padding:20px;background:#050a19a8;text-align:center}
+.overlay.hidden{display:none}
+.panel{max-width:420px;padding:26px 24px;border:1px solid #8daeff55;border-radius:20px;background:#0b1428eF;box-shadow:0 12px 50px #0008}
+.panel h2{margin:0 0 8px;font-size:27px}
+.panel p{margin:6px 0;color:#bdcee9;line-height:1.6}
+.highlight{color:var(--cyan);font-weight:700}
+button{border:0;cursor:pointer;font:inherit;font-weight:800}
+.primary{margin-top:14px;padding:12px 24px;border-radius:12px;background:linear-gradient(100deg,#69efff,#a88aff);color:#071326;box-shadow:0 7px 25px #66dbff33}
+.primary:hover{filter:brightness(1.08);transform:translateY(-1px)}
+footer{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:14px 3px 0;color:var(--muted);font-size:13px}
+kbd{padding:3px 7px;border:1px solid #7892ba66;border-radius:6px;background:#15233b;color:#e7f2ff;font:inherit}
+.touch{display:none;gap:8px}
+.touch button{min-width:48px;padding:9px 12px;border:1px solid #7892ba55;border-radius:10px;background:#14233d;color:var(--ink)}
+@media(max-width:620px){body{padding:10px}.shell{padding:14px;border-radius:18px}header{align-items:flex-start;flex-direction:column}.stats{width:100%}.stat{flex:1}footer{align-items:flex-start;flex-direction:column}.touch{display:flex}}
+</style>
+</head>
+<body>
+<main class="shell">
+<header>
+  <div class="brand"><div class="logo">✦</div><div><h1>STAR BLASTER</h1><p class="subtitle">小さな宇宙を守り抜こう</p></div></div>
+  <div class="stats"><div class="stat"><span>SCORE</span><b id="score">0000</b></div><div class="stat"><span>残り機数</span><b id="lives">♥ ♥ ♥</b></div></div>
+</header>
+<section class="board" aria-label="シューティングゲーム">
+  <canvas id="game" width="800" height="500"></canvas>
+  <div class="overlay" id="overlay"><div class="panel"><h2 id="messageTitle">出撃準備！</h2><p id="message">左右に移動して、敵の宇宙船を撃ち落とそう。</p><p><span class="highlight">← →</span> または <span class="highlight">A / D</span> で移動<br><span class="highlight">スペース</span> でショット</p><button class="primary" id="start">ゲームスタート</button></div></div>
+</section>
+<footer><span>敵にぶつかったり、画面下まで通すと残り機数が減ります。</span>
+<div class="touch"><button id="left" aria-label="左へ">◀</button><button id="fire" aria-label="ショット">●</button><button id="right" aria-label="右へ">▶</button></div></footer>
+</main>
+<script>
+(() => {
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const scoreEl = document.getElementById("score");
+  const livesEl = document.getElementById("lives");
+  const overlay = document.getElementById("overlay");
+  const titleEl = document.getElementById("messageTitle");
+  const messageEl = document.getElementById("message");
+  const startButton = document.getElementById("start");
+  const W = canvas.width, H = canvas.height;
+  const keys = {left:false,right:false,fire:false};
+  const stars = Array.from({length:90}, () => ({x:Math.random()*W,y:Math.random()*H,r:Math.random()*1.8+.4,a:Math.random()*.65+.2}));
+  let player, enemies, shots, score, lives, state, lastShot, lastTime, anim;
+
+  function reset() {
+    player = {x:W/2,y:H-48,w:34,h:27,speed:390,invuln:0};
+    enemies = [];
+    for (let row=0; row<3; row++) for(let col=0; col<7; col++) {
+      enemies.push({x:125+col*92,y:62+row*57,r:17,row,col,phase:Math.random()*6});
+    }
+    shots=[]; score=0; lives=3; lastShot=0;
+    scoreEl.textContent="0000"; livesEl.textContent="♥ ♥ ♥";
+  }
+  function startGame() {
+    reset(); state="running"; overlay.classList.add("hidden"); lastTime=performance.now();
+    cancelAnimationFrame(anim); anim=requestAnimationFrame(loop);
+  }
+  function endGame() {
+    state="over"; titleEl.textContent="ゲームオーバー";
+    messageEl.innerHTML="スコア <span class='highlight'>"+score+"</span> 点！ もう一度挑戦しよう。";
+    startButton.textContent="もう一度プレイ"; overlay.classList.remove("hidden");
+  }
+  function loseLife() {
+    if(player.invuln>0)return;
+    lives--; livesEl.textContent="♥ ".repeat(lives).trim() || "—";
+    player.x=W/2; player.invuln=1.25;
+    if(lives<=0)endGame();
+  }
+  function shoot(now) {
+    if(keys.fire && now-lastShot>230) {
+      shots.push({x:player.x,y:player.y-18,vy:-590});
+      lastShot=now;
+    }
+  }
+  function update(dt,now) {
+    if(keys.left)player.x-=player.speed*dt;
+    if(keys.right)player.x+=player.speed*dt;
+    player.x=Math.max(25,Math.min(W-25,player.x));
+    if(player.invuln>0)player.invuln-=dt;
+    shoot(now);
+    for(const b of shots)b.y+=b.vy*dt;
+    shots=shots.filter(b=>b.y>-10);
+    for(const e of enemies) {
+      e.phase+=dt;
+      e.x += Math.sin(e.phase*1.15)*22*dt;
+      e.y += (22+Math.min(score/20,70))*dt;
+      if(e.y>H-65){e.y=55;e.x=80+Math.random()*(W-160);loseLife();if(state!=="running")return;}
+    }
+    for(let i=enemies.length-1;i>=0;i--) {
+      const e=enemies[i];
+      for(let j=shots.length-1;j>=0;j--) {
+        const b=shots[j], dx=e.x-b.x, dy=e.y-b.y;
+        if(dx*dx+dy*dy<(e.r+5)*(e.r+5)) {
+          enemies.splice(i,1);shots.splice(j,1);score+=10;
+          scoreEl.textContent=String(score).padStart(4,"0");
+          break;
+        }
+      }
+      if(Math.abs(e.x-player.x)<e.r+14 && Math.abs(e.y-player.y)<e.r+12) {
+        enemies.splice(i,1);loseLife();if(state!=="running")return;
+      }
+    }
+    if(enemies.length===0) {
+      for(let row=0;row<3;row++)for(let col=0;col<7;col++)
+        enemies.push({x:125+col*92,y:55+row*52,r:17,row,col,phase:Math.random()*6});
+    }
+  }
+  function drawShip(x,y) {
+    ctx.save();ctx.translate(x,y);
+    ctx.shadowColor="#65efff";ctx.shadowBlur=18;
+    ctx.fillStyle="#74f0ff";ctx.beginPath();ctx.moveTo(0,-19);ctx.lineTo(17,12);ctx.lineTo(7,9);ctx.lineTo(0,15);ctx.lineTo(-7,9);ctx.lineTo(-17,12);ctx.closePath();ctx.fill();
+    ctx.fillStyle="#efffff";ctx.beginPath();ctx.ellipse(0,1,4,8,0,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle="#ffb85c";ctx.beginPath();ctx.moveTo(-5,12);ctx.lineTo(0,23+Math.random()*5);ctx.lineTo(5,12);ctx.fill();
+    ctx.restore();
+  }
+  function drawEnemy(e) {
+    ctx.save();ctx.translate(e.x,e.y);ctx.shadowColor="#ff69c8";ctx.shadowBlur=13;
+    ctx.fillStyle=e.row===0?"#ff82cc":e.row===1?"#b08cff":"#76a8ff";
+    ctx.beginPath();ctx.moveTo(-19,-3);ctx.lineTo(-10,-13);ctx.lineTo(10,-13);ctx.lineTo(19,-3);ctx.lineTo(14,10);ctx.lineTo(7,7);ctx.lineTo(0,13);ctx.lineTo(-7,7);ctx.lineTo(-14,10);ctx.closePath();ctx.fill();
+    ctx.fillStyle="#fff";ctx.fillRect(-8,-4,4,4);ctx.fillRect(4,-4,4,4);ctx.restore();
+  }
+  function draw() {
+    const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,"#09142c");g.addColorStop(1,"#080b1c");ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+    for(const s of stars){ctx.globalAlpha=s.a*(.72+.28*Math.sin(performance.now()/650+s.x));ctx.fillStyle="#d7edff";ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,Math.PI*2);ctx.fill();}
+    ctx.globalAlpha=1;
+    ctx.strokeStyle="#70efff22";ctx.beginPath();ctx.moveTo(0,H-25);ctx.lineTo(W,H-25);ctx.stroke();
+    if(player && player.invuln>0 && Math.floor(performance.now()/90)%2===0){} else if(player)drawShip(player.x,player.y);
+    for(const e of enemies||[])drawEnemy(e);
+    ctx.fillStyle="#9ff7ff";ctx.shadowColor="#70efff";ctx.shadowBlur=14;
+    for(const b of shots||[]){ctx.fillRect(b.x-2,b.y-10,4,13);}
+    ctx.shadowBlur=0;
+  }
+  function loop(now) {
+    if(state!=="running")return;
+    const dt=Math.min((now-lastTime)/1000,.04);lastTime=now;
+    update(dt,now);draw();
+    if(state==="running")anim=requestAnimationFrame(loop);
+  }
+  function frame() { draw(); requestAnimationFrame(frame); }
+  function setKey(key,down) {
+    if(key==="ArrowLeft"||key==="a"||key==="A")keys.left=down;
+    if(key==="ArrowRight"||key==="d"||key==="D")keys.right=down;
+    if(key===" "||key==="Spacebar")keys.fire=down;
+  }
+  window.addEventListener("keydown",e=>{if(["ArrowLeft","ArrowRight"," "].includes(e.key))e.preventDefault();setKey(e.key,true);if(e.key==="Enter"&&state!=="running")startGame();});
+  window.addEventListener("keyup",e=>setKey(e.key,false));
+  window.addEventListener("blur",()=>{keys.left=keys.right=keys.fire=false;});
+  startButton.addEventListener("click",startGame);
+  function holdButton(id,key) {
+    const el=document.getElementById(id);
+    el.addEventListener("pointerdown",e=>{e.preventDefault();keys[key]=true;el.setPointerCapture(e.pointerId);});
+    ["pointerup","pointercancel","lostpointercapture"].forEach(name=>el.addEventListener(name,()=>keys[key]=false));
+  }
+  holdButton("left","left");holdButton("right","right");holdButton("fire","fire");
+  reset();state="ready";draw();frame();
+})();
+</script>
+</body>
+</html>
